@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Parcial Palavras (Estilo Wordle/Termo)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        /* Define a fonte Inter e cores padrão */
+        :root {
+            --bg-color: #1a1a1a;
+            --text-color: #ffffff;
+            --tile-bg: #333333;
+            --tile-border: #555555;
+            --correct: #538d4e; /* Verde - Letra no lugar certo */
+            --present: #b59f3b; /* Amarelo - Letra existe, mas no lugar errado */
+            --absent: #3a3a3c; /* Cinza escuro - Letra não existe na palavra */
+            --key-bg: #818384;
+            --key-text: #ffffff;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            min-height: 100vh;
+            padding: 1rem;
+        }
+
+        .game-tile {
+            /* 💡 MUDANÇA PRINCIPAL: Células agora têm 43px x 43px */
+            width: 43px; 
+            height: 43px;
+            
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            /* Mantendo o ajuste de Fonte */
+            font-size: 1.2rem; 
+            font-weight: 700;
+            border: 2px solid var(--tile-border);
+            border-radius: 4px;
+            text-transform: uppercase;
+            user-select: none;
+            transition: all 0.3s ease-in-out;
+            background-color: var(--tile-bg); 
+        }
+        
+        /* Ajuste do container do grid: 5 * 44px (células) + 4 * 8px (gap) = 220 + 32 = 252px */
+        #game-grid {
+            width: 255px; 
+            /* 6 * 44px (células) + 5 * 8px (gap) = 264 + 40 = 304px */
+            height: 310px; 
+            max-width: 100%;
+            max-height: 100%;
+        }
+
+
+        /* Estilo para o quadrado ativo (focado) */
+        .game-tile.active {
+            border-color: var(--text-color); /* Borda branca forte */
+            box-shadow: 0 0 5px var(--text-color);
+        }
+        
+        /* --- Animação de Erro (Shake) --- */
+        @keyframes shake {
+            0% { transform: translate(1px, 0); }
+            10% { transform: translate(-1px, 0); }
+            20% { transform: translate(-3px, 0); }
+            30% { transform: translate(3px, 0); }
+            40% { transform: translate(-3px, 0); }
+            50% { transform: translate(3px, 0); }
+            60% { transform: translate(-3px, 0); }
+            70% { transform: translate(3px, 0); }
+            80% { transform: translate(-1px, 0); }
+            90% { transform: translate(1px, 0); }
+            100% { transform: translate(0, 0); }
+        }
+
+        .shake-row {
+            animation: shake 0.6s cubic-bezier(.36,.07,.19,.97) both;
+            transform: translate3d(0, 0, 0);
+            backface-visibility: hidden;
+            perspective: 1000px;
+        }
+        /* --- Fim Animação de Erro --- */
+
+
+        /* Estilos específicos para feedback */
+        .game-tile.filled {
+            border-color: var(--text-color);
+        }
+        .game-tile.correct {
+            background-color: var(--correct);
+            border-color: var(--correct);
+        }
+        .game-tile.present {
+            background-color: var(--present);
+            border-color: var(--present);
+        }
+        /* Cor de fundo para letras ausentes (o seu 'sem cor' no tema escuro) */
+        .game-tile.absent { 
+            background-color: var(--absent);
+            border-color: var(--absent);
+        }
+
+        /* Estilização do teclado na tela */
+        .key {
+            /* Mantendo o ajuste de altura das teclas (45px) */
+            height: 45px; 
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-weight: 600;
+            cursor: pointer;
+            user-select: none;
+            border-radius: 4px;
+            transition: background-color 0.1s ease;
+            background-color: var(--key-bg);
+            color: var(--key-text);
+            padding: 0 10px;
+        }
+
+        .key.correct {
+            background-color: var(--correct);
+        }
+        .key.present {
+            background-color: var(--present);
+        }
+        .key.absent {
+            background-color: var(--absent);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="rules-modal" class="fixed inset-0 bg-black bg-opacity-70 z-[60] flex items-center justify-center p-4">
+        <div class="bg-gray-800 p-6 sm:p-8 rounded-lg shadow-xl max-w-sm w-full">
+            <h2 class="text-2xl font-bold mb-4 text-center border-b border-gray-600 pb-2">
+                🎮 Regras do Jogo
+            </h2>
+            <div class="space-y-4 text-left">
+                <p><strong>Objetivo:</strong> Adivinhar uma palavra de cinco letras em até **seis tentativas**.</p>
+                
+                <h3 class="text-lg font-semibold border-t border-gray-700 pt-3 mt-3">Dicas de Cores:</h3>
+                <ul class="list-none space-y-2">
+                    <li class="flex items-center">
+                        <span class="inline-block w-4 h-4 rounded-sm mr-2" style="background-color: var(--absent);"></span>
+                        **Cinza:** A letra **não** está na palavra secreta.
+                    </li>
+                    <li class="flex items-center">
+                        <span class="inline-block w-4 h-4 rounded-sm mr-2" style="background-color: var(--present);"></span>
+                        **Amarelo:** A letra está na palavra, mas em uma **posição errada**.
+                    </li>
+                    <li class="flex items-center">
+                        <span class="inline-block w-4 h-4 rounded-sm mr-2" style="background-color: var(--correct);"></span>
+                        **Verde:** A letra está na palavra e na **posição correta**.
+                    </li>
+                </ul>
+            </div>
+            
+            <button id="close-rules" class="mt-6 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded w-full transition">
+                OK, Entendi!
+            </button>
+        </div>
+    </div>
+    <div id="game-container" class="w-full max-w-md mx-auto flex flex-col items-center pt-8 relative">
+        
+        <h1 class="text-3xl font-bold mb-8 text-center border-b-2 border-gray-600 pb-3">
+            PARCIAL PALAVRAS
+        </h1>
+
+        <div id="game-grid" class="grid gap-2 mb-8" style="grid-template-rows: repeat(6, 1fr); grid-template-columns: repeat(5, 1fr);">
+            </div>
+
+        <div id="message-area" class="fixed inset-0 bg-black bg-opacity-70 z-50 hidden items-center justify-center p-4">
+            <div id="message-box" class="bg-gray-800 p-8 rounded-lg shadow-xl text-center max-w-sm w-full">
+                <p id="message-text" class="text-xl font-semibold mb-4"></p>
+                <button id="close-message" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded transition">
+                    Entendido
+                </button>
+            </div>
+        </div>
+
+        <div id="keyboard" class="w-full">
+            <div id="keyboard-row1" class="flex justify-center gap-1.5 mb-1.5"></div>
+            <div id="keyboard-row2" class="flex justify-center gap-1.5 mb-1.5"></div>
+            <div id="keyboard-row3" class="flex justify-center gap-1.5"></div>
+        </div>
+    </div>
+
+    <script>
+        // Configurações do Jogo
+        const WORD_LENGTH = 5;
+        const MAX_ATTEMPTS = 6;
+        const KEYBOARD_LAYOUT = [
+            ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
+            ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
+            ['ENTER', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', 'BACKSPACE']
+        ];
+
+        // Lista de Palavras Válidas (mantida para a palavra secreta)
+        const WORDS = [
+            'ABADE', 'ABALA', 'ABALO', 'ABANO', 'ABATE', 'ABOLI', 'ABREM', 'ABRIR', 'ABUSA', 'ACABA', 'ACASO', 'ACUSA', 'ADAGA', 'ADORA', 'ADOTE', 'AFAGA', 'AFASTE', 'AINDA', 'ALADO', 'ALFAS', 'ALTAR', 'ALTOS', 'AMADA', 'AMIGO', 'AMPLA', 'ANDAR', 'ANJOS', 'ANTES', 'APELO', 'APITA', 'APOIO', 'APOSTA', 'AREIA', 'ARCOS', 'ARGOS', 'ATLETA', 'ATRIZ', 'AVIAM', 'AVISO', 'AZEDO', 'BAILA', 'BAIXA', 'BAIXO', 'BANCO', 'BANDA', 'BANHA', 'BARRA', 'BATEL', 'BATEM', 'BEBEU', 'BEMOL', 'BENZA', 'BILHA', 'BLOCO', 'BOATO', 'BOCAS', 'BOLOS', 'BONDE', 'BOSSA', 'BRADO', 'BREVE', 'BRUTO', 'BUSCA', 'CABER', 'CABOS', 'CACHO', 'CAIDA', 'CAIXA', 'CALAR', 'CALDA', 'CAMPO', 'CANAL', 'CANTO', 'CAPAZ', 'CAPIM', 'CARGA', 'CARNE', 'CARRO', 'CASAR', 'CASAS', 'CASCO', 'CAUSA', 'CEDER', 'CERCA', 'CERTO', 'CHAVE', 'CHEGA', 'CHORA', 'CHUVA', 'CINCO', 'CLARA', 'CLARO', 'CLIMA', 'COBRE', 'COMER', 'COMUM', 'CORDA', 'CORPO', 'CORRE', 'COURO', 'CRIME', 'CRUZA', 'CURAR', 'CURSO', 'DADOS', 'DAMAS', 'DANCA', 'DANDO', 'DARIA', 'DEITA', 'DEIXA', 'DELAS', 'DENTE', 'DIZIA', 'DOBRA', 'DOCES', 'DOGMA', 'DONAS', 'DOURO', 'DOZES', 'DUPLA', 'DURAS', 'DUROS', 'EFEIT', 'ELITE', 'ENCAI', 'ENSIN', 'ERROS', 'ESPIA', 'ESTAR', 'ETICA', 'EXIGE', 'EXPOE', 'EXTER', 'FACIL', 'FALAR', 'FAROL', 'FATAL', 'FATOS', 'FAVOR', 'FAZIA', 'FEIOS', 'FEIRA', 'FELIZ', 'FESTA', 'FIBRA', 'FICAR', 'FINAL', 'FINAS', 'FINOS', 'FIXAR', 'FLORA', 'FLUXO', 'FORMA', 'FORTE', 'FOSSE', 'FRACO', 'FUGIR', 'FUNDO', 'FURIA', 'FUROR', 'GACHA', 'GAIOLA', 'GALHO', 'GANHA', 'GANSO', 'GARRA', 'GASTO', 'GEADA', 'GELO', 'GENIO', 'GERAL', 'GERAR', 'GESTA', 'GESTO', 'GIRAR', 'GOLPE', 'GORDO', 'GOSTA', 'GOSTO', 'GRAMA', 'GRAVE', 'GREVE', 'GRIPE', 'GROSS', 'GUIA', 'HABIL','HAVER', 'HEROI', 'HORAS', 'HOTEL', 'HUMOR', 'IDEAL', 'IDEIA', 'IGUAL', 'ILHAS', 'INDO', 'IRIA', 'IRRIT', 'ISOLA', 'JAMBO', 'JAZER', 'JAZIA', 'JEJUM', 'JOGAR', 'JOGOS', 'JUNTI', 'JURAR', 'JUSTO', 'LAÇOS', 'LADRA', 'LAGOA', 'LANCE', 'LAPIS', 'LARGO', 'LASCA', 'LAVAR', 'LEGAL', 'LEITE', 'LEMBRA', 'LENDA', 'LENTE', 'LENTO','LEVAR', 'LIBRA', 'LICOR', 'LIDER', 'LINDO', 'LINHA', 'LIVRE', 'LIVRO', 'LIXO', 'LÓGIO', 'LOUÇA', 'LUCHA', 'LUGARE', 'LUNAR', 'LUPAS', 'LUTAR', 'MACIA', 'MAIOR', 'MARES', 'MARCA', 'MASSA', 'MEIOS', 'MENOR', 'MENTE', 'METER', 'MILHA', 'MIMOS', 'MOLDE', 'MORAL', 'MORAR', 'MORTE', 'MOTOR', 'MUITO', 'MUNDO', 'NADAR', 'NARIZ', 'NASCE', 'NAVEG', 'NERVO', 'NEVAR', 'NINAR', 'NOBRE', 'NOITE', 'NOSSA', 'NOTAR', 'NOVAIS', 'NÚCLE', 'NÚMER', 'NUZAS', 'ODEIA', 'OESTE', 'OLHAR', 'ONDE', 'ONZES', 'OPÇÃO', 'ÓPERA', 'ORÇAR', 'ORDEM', 'ÓRGÃO', 'OUSAR', 'OUTRA', 'OUVIR', 'ÓVULO', 'PAZES', 'PEDAL', 'PEDIR', 'PEITO', 'PEIXE', 'PELES', 'PENAL', 'PENAR', 'PENSA', 'PERDA', 'PESAR', 'PESTE', 'PÉTRE', 'PILHA', 'PINCE', 'PINTA', 'PIONE', 'PLACA', 'PLANO', 'PODER', 'POEMA', 'POETA', 'PONTE', 'PORTE', 'POSSA', 'POSTO', 'PRAÇA', 'PRAZO', 'PREÇO', 'PREGO', 'PRESA', 'PRETO', 'PROVA', 'PULAR', 'PULSO', 'PUNHA', 'PURAS', 'PUROS', 'QUASE', 'QUEDA', 'QUEIM', 'QUERO', 'QUILO', 'QUITA', 'RACHA', 'RABOS', 'RAIVA', 'RAMOS', 'RASAS', 'RASTO', 'REAIS', 'REINO', 'RELAX', 'REPOR', 'RÉPTE', 'REZEN', 'RICO', 'RIGOR', 'RITMO', 'RODAS', 'ROJAS', 'ROMPE', 'ROQUE', 'ROSTO', 'ROUBO', 'RUAIS', 'SABER', 'SACAS', 'SAIDA', 'SAÚDE', 'SECAR', 'SEITA', 'SELO', 'SENAS', 'SENTI', 'SERES', 'SERRA', 'SIMBÓ', 'SINAL', 'SOLAR', 'SONAR', 'SONHO', 'SUBIR', 'SUCOS', 'SULCO', 'SUMIR', 'TALAO', 'TEMPO', 'TERRA', 'TESTE', 'TINTA', 'TIRAR', 'TOCAR', 'TOMAR', 'TONEL', 'TOQUE', 'TORNA', 'TOTAL', 'TÓXICO', 'TRAIR', 'TRATO', 'TREMO', 'TRENO', 'TRIBO', 'TROCA', 'TUBO', 'TUDO', 'UNCAO', 'UNIDA', 'UNIR', 'URGIR', 'USADO', 'USINA', 'ÚTEIS', 'UTERO', 'VAGAR', 'VALER', 'VALOR', 'VASO', 'VAZIO', 'VELHA', 'VELHO', 'VENDO', 'VENTO', 'VERBO', 'VERDE', 'VERIA', 'VEZES', 'VIDAS', 'VIGOR', 'VIOLA', 'VIRAR', 'VISAR', 'VISOR', 'VIVER', 'VOAR', 'VOZES', 'XALES', 'XAREL', 'XENIA', 'XINGU',  'XISTO', 'XILOS', 'ZELAR','ZUNIR'
+        ];
+        
+        // A palavra secreta é escolhida aleatoriamente para o "dia"
+        const SECRET_WORD = WORDS[Math.floor(Math.random() * WORDS.length)];
+
+        // Estado do Jogo
+        let currentRow = 0;
+        let currentCol = 0;
+        const guesses = Array(MAX_ATTEMPTS).fill(null).map(() => Array(WORD_LENGTH).fill(''));
+        let isGameOver = false;
+        const keyboardState = {};
+
+        // Elementos DOM
+        const gameGrid = document.getElementById('game-grid');
+        const keyboardRows = [
+            document.getElementById('keyboard-row1'),
+            document.getElementById('keyboard-row2'),
+            document.getElementById('keyboard-row3')
+        ];
+        const messageArea = document.getElementById('message-area');
+        const messageText = document.getElementById('message-text');
+        const closeMessageButton = document.getElementById('close-message');
+        
+        // Elementos do modal de regras
+        const rulesModal = document.getElementById('rules-modal');
+        const closeRulesButton = document.getElementById('close-rules');
+        
+        // --- Funções de Utilitário ---
+
+        function showMessage(message) {
+            messageText.textContent = message;
+            messageArea.classList.remove('hidden');
+            messageArea.classList.add('flex');
+            
+            closeMessageButton.onclick = () => {
+                messageArea.classList.add('hidden');
+                messageArea.classList.remove('flex');
+            };
+        }
+
+        function hideRulesModal() {
+            rulesModal.classList.add('hidden');
+            rulesModal.classList.remove('flex');
+        }
+
+        function shakeRow() {
+            for (let i = 0; i < WORD_LENGTH; i++) {
+                const tile = document.getElementById(`tile-${currentRow}-${i}`);
+                if (tile) {
+                    tile.classList.add('shake-row');
+                }
+            }
+
+            setTimeout(() => {
+                for (let i = 0; i < WORD_LENGTH; i++) {
+                    const tile = document.getElementById(`tile-${currentRow}-${i}`);
+                    if (tile) {
+                        tile.classList.remove('shake-row');
+                    }
+                }
+            }, 600);
+        }
+
+        function updateTileFocus() {
+            // 1. Remove o foco de todas as células
+            document.querySelectorAll('.game-tile').forEach(tile => {
+                tile.classList.remove('active');
+            });
+
+            // 2. Adiciona o foco à célula atual, se não for fim de jogo E modal de regras fechado
+            if (!isGameOver && currentRow < MAX_ATTEMPTS && rulesModal.classList.contains('hidden')) {
+                const activeTile = document.getElementById(`tile-${currentRow}-${currentCol}`);
+                if (activeTile) {
+                    activeTile.classList.add('active');
+                }
+            }
+        }
+
+        function setCurrentCol(newCol) {
+            if (newCol >= 0 && newCol < WORD_LENGTH) {
+                currentCol = newCol;
+                updateTileFocus();
+            }
+        }
+
+        function initializeGrid() {
+            gameGrid.innerHTML = '';
+            for (let i = 0; i < MAX_ATTEMPTS; i++) {
+                for (let j = 0; j < WORD_LENGTH; j++) {
+                    const tile = document.createElement('div');
+                    tile.id = `tile-${i}-${j}`;
+                    
+                    tile.classList.add('game-tile'); 
+                    
+                    tile.dataset.row = i; 
+                    tile.dataset.col = j; 
+                    
+                    // Adiciona listener para seleção direta de quadrados na linha atual
+                    tile.addEventListener('click', () => {
+                        if (!isGameOver && i === currentRow && rulesModal.classList.contains('hidden')) {
+                            setCurrentCol(j);
+                        }
+                    });
+
+                    gameGrid.appendChild(tile);
+                }
+            }
+            updateTileFocus(); 
+        }
+
+        function updateGrid(row) {
+            for (let j = 0; j < WORD_LENGTH; j++) {
+                const tile = document.getElementById(`tile-${row}-${j}`);
+                const letter = guesses[row][j];
+                tile.textContent = letter;
+                
+                if (letter) {
+                    // Adicionando 'filled' para indicar que tem conteúdo
+                    tile.classList.add('filled'); 
+                } else {
+                    // Removendo 'filled' para que a borda volte ao padrão
+                    tile.classList.remove('filled'); 
+                }
+            }
+        }
+
+        function flipTile(row, col, state) {
+            const tile = document.getElementById(`tile-${row}-${col}`);
+            setTimeout(() => {
+                tile.classList.remove('filled', 'active');
+                tile.classList.add(state);
+                tile.style.transform = 'rotateX(360deg)';
+                tile.style.transition = 'transform 0.6s ease';
+            }, col * 300);
+        }
+        
+        function initializeKeyboard() {
+            KEYBOARD_LAYOUT.forEach((row, rowIndex) => {
+                row.forEach(key => {
+                    const keyElement = document.createElement('div');
+                    keyElement.classList.add('key', 'flex-1', 'uppercase');
+                    
+                    if (key === 'ENTER') {
+                        keyElement.textContent = 'ENTER';
+                        keyElement.classList.add('py-2', 'px-3');
+                        keyElement.style.flexGrow = '1.5';
+                    } else if (key === 'BACKSPACE') {
+                        keyElement.innerHTML = '&#x232B;'; // Ícone de Backspace
+                        keyElement.classList.add('py-2', 'px-3');
+                        keyElement.style.flexGrow = '1.5';
+                    } else {
+                        keyElement.textContent = key;
+                    }
+                    
+                    keyElement.dataset.key = key;
+                    keyElement.addEventListener('click', () => handleKeyPress(key));
+                    keyboardRows[rowIndex].appendChild(keyElement);
+                });
+            });
+        }
+        
+        function updateKeyboard(key, state) {
+            const keyElement = document.querySelector(`.key[data-key="${key.toUpperCase()}"]`);
+            if (keyElement) {
+                keyElement.classList.remove('absent', 'present', 'correct');
+                keyElement.classList.add(state);
+            }
+        }
+
+        // --- Lógica Principal do Jogo ---
+
+        function checkGuess() {
+            const guess = guesses[currentRow].join(''); 
+            const secret = SECRET_WORD;
+            const feedback = Array(WORD_LENGTH).fill(null);
+            
+            const secretLetterCounts = {};
+            for (const char of secret) {
+                secretLetterCounts[char] = (secretLetterCounts[char] || 0) + 1;
+            }
+
+            // 1. Prioriza 'correct'
+            for (let i = 0; i < WORD_LENGTH; i++) {
+                if (guess[i] === secret[i]) {
+                    feedback[i] = 'correct';
+                    secretLetterCounts[secret[i]]--;
+                }
+            }
+
+            // 2. Verifica 'present' e 'absent'
+            for (let i = 0; i < WORD_LENGTH; i++) {
+                if (feedback[i] === null) {
+                    const letter = guess[i];
+                    if (secretLetterCounts[letter] > 0) {
+                        feedback[i] = 'present';
+                        secretLetterCounts[letter]--;
+                    } else {
+                        feedback[i] = 'absent'; 
+                    }
+                }
+            }
+
+            // 3. Aplica o feedback no grid e no teclado
+            let isWin = true;
+            for (let i = 0; i < WORD_LENGTH; i++) {
+                const state = feedback[i];
+                flipTile(currentRow, i, state);
+
+                if (state !== 'correct') {
+                    isWin = false;
+                }
+                
+                // Atualiza o estado do teclado (o estado mais forte permanece)
+                const currentKeyStatus = keyboardState[guess[i]] || 'none';
+                if (currentKeyStatus === 'correct') {
+                    // Mantém o 'correct'
+                } else if (currentKeyStatus === 'present' && state === 'correct') {
+                    keyboardState[guess[i]] = state;
+                } else if (currentKeyStatus === 'present' && state === 'absent') {
+                    // Mantém o 'present'
+                } else if (state === 'correct' || state === 'present' || currentKeyStatus !== 'correct' && currentKeyStatus !== 'present') {
+                    keyboardState[guess[i]] = state;
+                }
+            }
+            
+            // Aplica as cores no teclado após o loop
+            for (const [key, state] of Object.entries(keyboardState)) {
+                updateKeyboard(key, state);
+            }
+
+            // 4. Checa Fim de Jogo
+            if (isWin) {
+                isGameOver = true;
+                setTimeout(() => showMessage('Parabéns! Você adivinhou a palavra!'), WORD_LENGTH * 300 + 500);
+                updateTileFocus(); 
+                return;
+            }
+
+            // 5. Passa para a próxima linha
+            currentRow++; 
+            setCurrentCol(0);
+
+            if (currentRow === MAX_ATTEMPTS) {
+                isGameOver = true;
+                setTimeout(() => showMessage(`Fim de Jogo! A palavra era: ${SECRET_WORD}`), WORD_LENGTH * 300 + 500);
+                updateTileFocus(); 
+            }
+        }
+        
+        /**
+         * Manipula a entrada de teclado (físico ou virtual).
+         */
+        function handleKeyPress(key) {
+            // Ignora input do jogo se o modal de regras estiver visível.
+            if (!rulesModal.classList.contains('hidden')) return; 
+
+            if (isGameOver) return;
+            key = key.toUpperCase();
+            
+            // Se for uma letra (A-Z)
+            if (key.length === 1 && 'A' <= key && key <= 'Z') {
+                if (currentRow < MAX_ATTEMPTS) { 
+                    guesses[currentRow][currentCol] = key;
+                    updateGrid(currentRow);
+                    
+                    if (currentCol < WORD_LENGTH - 1) {
+                        setCurrentCol(currentCol + 1);
+                    }
+                }
+            }
+            
+            // Se for Backspace/Deletar
+            else if (key === 'BACKSPACE' || key === 'DELETE') {
+                let colToClear = currentCol;
+                
+                if (guesses[currentRow][currentCol] === '' && currentCol > 0) {
+                    colToClear = currentCol - 1;
+                }
+                
+                if (colToClear >= 0 && guesses[currentRow][colToClear] !== '') {
+                    guesses[currentRow][colToClear] = '';
+                    updateGrid(currentRow);
+                }
+                
+                // Garante que o cursor volte para a posição limpa (ou permaneça em 0)
+                setCurrentCol(Math.max(0, colToClear));
+            }
+            
+            // Se for Enter
+            else if (key === 'ENTER') {
+                const guessLength = guesses[currentRow].filter(l => l !== '').length;
+
+                if (guessLength === WORD_LENGTH) {
+                    checkGuess();
+                } else {
+                    shakeRow();
+                }
+            } 
+            
+            // NOVO: Navegação com setas laterais
+            else if (key === 'ARROWRIGHT' || key === 'RIGHT') {
+                // Move para a próxima coluna, se não for a última
+                if (currentCol < WORD_LENGTH - 1) {
+                    setCurrentCol(currentCol + 1);
+                }
+            }
+            else if (key === 'ARROWLEFT' || key === 'LEFT') {
+                // Move para a coluna anterior, se não for a primeira
+                if (currentCol > 0) {
+                    setCurrentCol(currentCol - 1);
+                }
+            }
+        }
+
+        // --- Inicialização do Jogo e Listeners ---
+
+        // Adiciona listener para o teclado físico
+        document.addEventListener('keydown', (e) => {
+            // Se o modal de regras estiver visível, feche-o com ENTER
+            if (!rulesModal.classList.contains('hidden') && e.key === 'Enter') {
+                e.preventDefault();
+                hideRulesModal();
+                updateTileFocus();
+                return;
+            }
+            
+            // Captura as teclas de jogo
+            const key = e.key;
+            const isLetter = key.length === 1 && 'a' <= key.toLowerCase() && key.toLowerCase() <= 'z';
+            // Inclui ArrowLeft e ArrowRight no controle de input do jogo
+            const isControlKey = key === 'Backspace' || key === 'Enter' || key === 'ArrowLeft' || key === 'ArrowRight';
+
+            if (isLetter || isControlKey) {
+                e.preventDefault();
+                handleKeyPress(key);
+            }
+        });
+
+        // Adiciona listener para o botão de fechar do modal de regras
+        closeRulesButton.addEventListener('click', () => {
+            hideRulesModal();
+            updateTileFocus();
+        });
+
+
+        // Inicia o jogo no carregamento da página
+        window.onload = function() {
+            initializeGrid();
+            initializeKeyboard();
+            // Exibe o modal de regras ao carregar
+            rulesModal.classList.add('flex');
+            rulesModal.classList.remove('hidden');
+        }
+
+    </script>
+</body>
+</html>
